@@ -293,6 +293,32 @@ def test_seal_verdict_names_each_reason(env):
     _named(moved.voice)
 
 
+def test_passing_required_checks_name_the_verifier(env):
+    verify = f"shuin verify --pr acme/app#128 --commit-sha {SHA_A} --result pass"
+    open_card(env, head=SHA_A)
+    missing = _seal(env, FakeGH([_head(SHA_A), _head(SHA_A)], checks=(_check("success"),)))
+    assert missing["classification"] == "missing"
+    assert missing["checks"] == [
+        {"context": "ci", "check_id": 1, "state": "success", "source": "check_run"}
+    ]
+    assert missing["voice"] == f"Verifier pass is missing. {verify}"
+
+    env.ledger.add_evidence(
+        env.actors["verifier-1"],
+        "acme/app",
+        128,
+        "test_log",
+        "file://bench/fail.log",
+        SHA_A,
+        result="fail",
+    )
+    env.ledger.verify(env.actors["verifier-1"], "acme/app", 128, SHA_A, "fail")
+    failed = _seal(env, FakeGH([_head(SHA_A), _head(SHA_A)], checks=(_check("success"),)))
+    assert failed["classification"] == "failure"
+    assert failed["verifier_state"] == "fail"
+    assert failed["voice"] == refusal("Verifier recorded a fail.", verify)
+
+
 def test_source_has_no_bare_seal_refusal():
     root = Path("shuin")
     for path in root.rglob("*.py"):
