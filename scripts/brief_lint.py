@@ -1,6 +1,7 @@
 import argparse
 import os
 import re
+import shlex
 import subprocess
 from pathlib import Path
 from typing import TypedDict
@@ -81,6 +82,126 @@ REPO_DIRS = {
     "server", "client", "ios", "android", "migrations", "resources", "fixtures",
     "skills", ".github", "githooks",
 }
+
+
+# Linters a TEST_CMD can gate on. Each entry is (name, command pattern). The name is
+# the one a "Lint rules (<name>)" heading in the prompt uses; "lint" is a package
+# script named lint (npm run lint, pnpm lint, yarn lint, bun run lint).
+LINTERS = (
+    ("ruff", r"ruff"),
+    ("flake8", r"flake8"),
+    ("pylint", r"pylint"),
+    ("mypy", r"mypy"),
+    ("eslint", r"eslint"),
+    ("swiftlint", r"swiftlint"),
+    ("biome", r"biome"),
+    ("lint", r"(?:npm|pnpm|yarn|bun) (?:run )?lint(?![\w-])"),
+)
+SHELL_SEPARATORS = set(";&|(){}\n")
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!"}
+COMMAND_PREFIXES = {"exec", "command", "env", "time", "npx", "bunx", "pnpx", "uv", "poetry"}
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+LINT_RULES_HEADING = re.compile(
+    r"^\s{0,3}(?:#{1,6}\s*)?(?:\*\*|__)?lint rules\s*\(\s*([^)]+?)\s*\)", re.IGNORECASE
+)
+MD_HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+
+
+def _shell_segments(text: str) -> list[list[str]]:
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|(){}\n")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        tokens = text.split()
+    segments, current = [], []
+    for token in tokens:
+        if token and set(token) <= SHELL_SEPARATORS:
+            if current:
+                segments.append(current)
+            current = []
+        else:
+            current.append(token)
+    if current:
+        segments.append(current)
+    return segments
+
+
+def _command_words(text: str) -> list[list[str]]:
+    """Words of each simple command in a shell string, command word first, directory stripped."""
+    commands = []
+    for segment in _shell_segments(text):
+        i = 0
+        while i < len(segment) and (ASSIGNMENT.match(segment[i]) or segment[i] in SHELL_KEYWORDS):
+            i += 1
+        while i < len(segment) and segment[i].rsplit("/", 1)[-1] in COMMAND_PREFIXES:
+            runner = segment[i].rsplit("/", 1)[-1] in ("uv", "poetry")
+            i += 1
+            while i < len(segment) and (segment[i].startswith("-") or ASSIGNMENT.match(segment[i])):
+                i += 1
+            if runner and i < len(segment) and segment[i] == "run":
+                i += 1
+        if i >= len(segment):
+            continue
+        words = segment[i:]
+        words[0] = words[0].rsplit("/", 1)[-1].strip("`").split("@", 1)[0]
+        commands.append(words)
+        if words[0] in ("bash", "sh", "zsh") and "-c" in words[1:-1]:
+            commands.extend(_command_words(segment[i + words[1:].index("-c") + 2]))
+    return commands
+
+
+def _test_cmd_linters(test_cmd: str) -> list[str]:
+    found = set()
+    names = {name for name, _ in LINTERS} - {"lint"}
+    for words in _command_words(test_cmd):
+        head = words[0]
+        for name, pattern in LINTERS:
+            if name in names and re.fullmatch(pattern, head):
+                found.add(name)
+            elif name == "lint" and re.match(pattern, " ".join(words[:3])):
+                found.add(name)
+        if re.fullmatch(r"python3?(?:\.\d+)?", head):
+            for j, word in enumerate(words[1:-1], 1):
+                if word == "-m" and words[j + 1] in names:
+                    found.add(words[j + 1])
+    return [name for name, _ in LINTERS if name in found]
+
+
+def _inlined_rule_lists(prompt: str) -> set[str]:
+    """Linters with a "Lint rules (<linter>)" heading followed by at least one rule line."""
+    lines = prompt.splitlines()
+    found = set()
+    for index, line in enumerate(lines):
+        match = LINT_RULES_HEADING.match(line)
+        if not match:
+            continue
+        for following in lines[index + 1:]:
+            if LINT_RULES_HEADING.match(following) or MD_HEADING.match(following):
+                break
+            if following.strip() and not following.strip().startswith("```"):
+                found.add(match.group(1).strip().lower())
+                break
+    return found
+
+
+# An exact pin: pip/uv `ruff==1.2.3`, npm/npx/bun `eslint@1.2.3`, brew `swiftlint@1.2.3`.
+# `>=`, `~=`, `^`, `~` and `latest` are not exact.
+EXACT_PIN = re.compile(
+    r"(?<![\w.-])(" + "|".join(name for name, _ in LINTERS if name != "lint")
+    + r"|oxlint)(?:==|@)v?\d+(?:\.\d+)*(?:[.-]?(?:a|b|rc|post|dev)\d+)?(?![\w.*-])"
+)
+# The package behind a `lint` script is not named in TEST_CMD, so any JS linter pin counts.
+LINT_SCRIPT_PACKAGES = {"lint", "oxlint", "eslint", "biome"}
+
+
+def _pinned_linters(test_cmd: str) -> set[str]:
+    pinned = {match.group(1) for match in EXACT_PIN.finditer(test_cmd)}
+    if pinned & (LINT_SCRIPT_PACKAGES - {"lint"}):
+        pinned.add("lint")
+    return pinned
 
 
 def _glob(pattern: str) -> re.Pattern:
@@ -359,6 +480,24 @@ def lint(folder: Path) -> list[Finding]:
                         "swift-readonly-env",
                         f"Prompt names get-only EnvironmentValues.{key} but not the injected init or style input tests use",
                     )
+    linters = _test_cmd_linters(spec.get("TEST_CMD", ""))
+    pinned = _pinned_linters(spec.get("TEST_CMD", ""))
+    inlined = _inlined_rule_lists(prompt or "")
+    for linter in linters:
+        if linter not in inlined:
+            report(
+                "linter-rules-missing",
+                f"TEST_CMD runs {linter}, but the prompt has no \"Lint rules ({linter})\" heading"
+                " followed by at least one rule line",
+            )
+        if linter not in pinned:
+            report(
+                "linter-unpinned",
+                f"TEST_CMD runs {linter}, but does not pin it to an exact version"
+                + (" (for example oxlint@1.2.3 in TEST_CMD)" if linter == "lint"
+                   else f" (for example {linter}==1.2.3 in the install)"),
+            )
+
     for source, text in texts.items():
         if _has_attribution(text, prompt=source == "PROMPT_FILE"):
             report("attribution", f"{source} requests or contains forbidden attribution")
