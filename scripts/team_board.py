@@ -1,15 +1,14 @@
-#!/usr/bin/env python3
 """Render a read-only GitHub team board, keeping the last board on refresh failure."""
 
 import argparse
 import datetime as dt
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 
 class BoardError(Exception):
@@ -66,7 +65,7 @@ def read_verdicts(path):
         try:
             row = json.loads(line)
             if not isinstance(row, dict):
-                raise ValueError()
+                raise TypeError()
             if row.get('event') != 'verdict':
                 continue
             repo, pr = row.get('repo'), row.get('pr')
@@ -111,11 +110,11 @@ def collect(repos, verdicts):
                     matching = [entry for entry in candidates if entry[2] == head]
                     latest = max(matching or candidates)
                     verdict, verdict_sha = ('' if matching else 'stale:') + latest[3], latest[2][:8]
-                items.append(dict(
-                    repo=repo, kind=kind, number=row['number'], title=row['title'],
-                    url=row['html_url'], stage=stage, labels=labels, head_sha=head,
-                    verdict=verdict, verdict_sha=verdict_sha, updated_at=row['updated_at'],
-                ))
+                items.append({
+                    'repo': repo, 'kind': kind, 'number': row['number'], 'title': row['title'],
+                    'url': row['html_url'], 'stage': stage, 'labels': labels, 'head_sha': head,
+                    'verdict': verdict, 'verdict_sha': verdict_sha, 'updated_at': row['updated_at'],
+                })
     return items
 
 
@@ -205,10 +204,10 @@ def main(argv=None):
     try:
         verdicts, skipped = read_verdicts(args.verdicts)
         items = collect(repos, verdicts if args.verdicts is not None else None)
-        now = args.now or dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        now = args.now or dt.datetime.now(dt.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
         content = render(items, repos, args.verdicts, skipped, now)
     except BoardError as exc:
-        now = args.now or dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        now = args.now or dt.datetime.now(dt.UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
         print(f'team-board: {one_line(exc)}', file=sys.stderr)
         try:
             mark_stale(args.out, now, exc)

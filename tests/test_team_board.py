@@ -1,9 +1,9 @@
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -52,7 +52,7 @@ sys.exit(route.get('rc', 0))
         command = [sys.executable, str(SCRIPT), '--repos', repos, '--out', str(state['out']), '--now', now]
         if verdicts is not None:
             command += ['--verdicts', verdicts]
-        result = subprocess.run(command + list(args), cwd=tmp_path, env=env, capture_output=True, text=True)
+        result = subprocess.run(command + list(args), check=False, cwd=tmp_path, env=env, capture_output=True, text=True)
         state['calls'] = [json.loads(line) for line in calls.read_text().splitlines()]
         return result
     state['run'] = run
@@ -273,7 +273,7 @@ def test_readonly_destination_preserves_file(board, ledger):
 
 
 def test_missing_out_is_usage_error(board):
-    result = subprocess.run([sys.executable, str(SCRIPT), '--repos', 'acme/app'], cwd=board['root'], capture_output=True, text=True)
+    result = subprocess.run([sys.executable, str(SCRIPT), '--repos', 'acme/app'], check=False, cwd=board['root'], capture_output=True, text=True)
     assert result.returncode == 2
     assert result.stdout == ''
     assert '--out' in result.stderr
