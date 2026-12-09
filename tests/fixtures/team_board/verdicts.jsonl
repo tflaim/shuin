@@ -1,0 +1,9 @@
+{"ts":"2026-12-05T19:11:23-05:00","job":101,"event":"queued","repo":"tflaim/shuin","pr":18,"pr_url":"https://github.com/tflaim/shuin/pull/18","head":"43426bd88be917f7424339e6f4ca8def82c885ec"}
+{"ts":"2026-12-05T23:41:59-05:00","job":101,"event":"verdict","repo":"tflaim/shuin","pr":18,"pr_url":"https://github.com/tflaim/shuin/pull/18","head":"43426bd88be917f7424339e6f4ca8def82c885ec","verdict":"PASS"}
+this line is not json
+{"ts":"2026-12-04T10:00:00-05:00","job":90,"event":"verdict","repo":"tflaim/shuin","pr":19,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","verdict":"FAIL"}
+{"ts":"2026-12-05T23:41:59-05:00","job":102,"event":"verdict","repo":"tflaim/shuin","pr":19,"pr_url":"https://github.com/tflaim/shuin/pull/19","head":"246e1f1c4e4966ab95470376c72d9e68ef17a95a","verdict":"PASS"}
+{"ts":"2026-12-05T23:41:59-05:00","job":103,"event":"verdict","repo":"tflaim/shuin","pr":20,"pr_url":"https://github.com/tflaim/shuin/pull/20","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","verdict":"PASS"}
+{"ts":"2026-12-05T23:41:59-05:00","job":96,"event":"verdict","pr_url":"https://github.com/tflaim/waybook/pull/11","head":"8ada750cf88d1b2ab3a0c4d235fc0555688f09bf","verdict":"BLOCKED"}
+{"ts":"2026-11-30T10:21:02-05:00","job":95,"event":"verdict","repo":"tflaim/cosa","pr":null,"head":"ce99d0761b873862d12b2f93cec68d6cbce9932d","verdict":"BLOCKED"}
+{"ts":"2026-11-26T09:15:00-05:00","job":94,"event":"verdict","repo":"tflaim/waybook","pr":12,"head":"ef539630858d6ab576e056145084ecac4124f659ind63497ed","verdict":"PASS"}
