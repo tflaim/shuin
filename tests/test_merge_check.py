@@ -309,3 +309,15 @@ def test_a_check_needs_a_usable_command(env, repo, command):
     with pytest.raises(LedgerError) as caught:
         env.ledger.check_overlap(env.actors["eng-lead"], branches=["a"], repo_path=repo, merge_commands=[command])
     assert caught.value.code == "bad_check"
+
+
+def test_windows_overlap_check_is_not_a_job_error(repo, monkeypatch):
+    from shuin.merge_check import MergeCheck
+
+    _heads(repo, BASE, a=RENAME, b=CALLER)
+    monkeypatch.setattr(os, "name", "nt")
+    with pytest.raises(LedgerError) as caught:
+        MergeCheck(repo, [CHECK], focus={"branch:a", "branch:b"})
+    assert caught.value.code == "check_unsupported"
+    assert "overlap --check" in caught.value.message
+    assert "job" not in caught.value.message.lower()

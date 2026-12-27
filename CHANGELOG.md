@@ -8,6 +8,10 @@ All notable changes to this project are recorded in this file. The format follow
 
 - `shuin overlap --check COMMAND` merges the base and the named branches, commits, or card in a throwaway clone and runs the command there. It reports a collision when every head passes alone and the merge fails. The result is not stored as evidence.
 
+### Fixed
+
+- `shuin overlap --check` on Windows reports that the check needs POSIX, not a job error.
+
 ## 0.1.0 - 2026-10-30
 
 Initial release as Shuin, formerly Hanko.

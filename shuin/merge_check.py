@@ -35,7 +35,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from shuin.errors import LedgerError
-from shuin.jobs import _kill_group, require_posix
+from shuin.jobs import _kill_group
 from shuin.overlap import Check, Subject, checkout_remote, default_base
 
 DEFAULT_TIMEOUT = 600
@@ -62,11 +62,20 @@ class _NotChecked(Exception):
     pass
 
 
+def _require_posix() -> None:
+    if os.name == "nt" or not hasattr(os, "fork") or not hasattr(os, "setsid") or not hasattr(os, "killpg"):
+        raise LedgerError(
+            400,
+            "check_unsupported",
+            "shuin overlap --check needs a POSIX system. Windows is not supported.",
+        )
+
+
 class MergeCheck(Check):
     name = "merge_check"
 
     def __init__(self, repo: Path, commands: list[str], *, focus: set[str], base=None, timeout=None):
-        require_posix()
+        _require_posix()
         self._repo = Path(repo)
         self._live = _worktrees(self._repo)
         self._commands = [(text, _argv(text, self._live)) for text in commands]
