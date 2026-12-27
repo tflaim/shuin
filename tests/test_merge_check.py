@@ -4,6 +4,7 @@
 and they merge without a conflict, so only running the merge shows the break.
 """
 
+import ast
 import json
 import os
 import shlex
@@ -309,3 +310,15 @@ def test_a_check_needs_a_usable_command(env, repo, command):
     with pytest.raises(LedgerError) as caught:
         env.ledger.check_overlap(env.actors["eng-lead"], branches=["a"], repo_path=repo, merge_commands=[command])
     assert caught.value.code == "bad_check"
+
+
+def test_merge_check_git_helpers_do_not_share_a_name():
+    tree = ast.parse((ROOT / "shuin" / "merge_check.py").read_text(encoding="utf-8"))
+    functions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    methods = set()
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "MergeCheck":
+            methods = {item.name for item in node.body if isinstance(item, ast.FunctionDef)}
+    shared = functions & methods
+    assert "_git" not in shared
+    assert shared == set()
