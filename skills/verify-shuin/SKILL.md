@@ -20,7 +20,7 @@ shuin init
 
 ## 2. Record one job the way the bridge does
 
-The bridge records one row per step: waybook-warm-start, verify, scorecard (only on a bridge with the scorecard guard) and shuin-record. process-check expects all four, so record all four. Here the verify step failed.
+The bridge records one row per step: waybook-warm-start, verify, scorecard (only on a bridge with the scorecard guard) and shuin-record. waybook-warm-start is accepted on process-ran but not required by process-check. Record the three required steps; recording waybook-warm-start is still valid. Here the verify step failed.
 
 ```sh
 J=demo-job
