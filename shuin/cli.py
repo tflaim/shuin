@@ -314,7 +314,7 @@ def main(argv=None) -> int:
     rm.add_argument("--id", required=True)
 
     try:
-        args = parser.parse_args(rest)
+        args = parser.parse_args(_bind_process_since(rest))
     except SystemExit as exc:
         return int(exc.code or 0)
     if getattr(args, "cmd", None) == "job" and getattr(args, "job_cmd", None) == "run":
@@ -764,6 +764,28 @@ def _actor(ledger, options, required: bool):
 
 def _db(options) -> Path:
     return Path(options["db"] or default_db_path())
+
+
+def _bind_process_since(argv: list[str]) -> list[str]:
+    """Give `--since -1d` to the window check.
+
+    argparse treats a token that starts with `-` as a new flag, so it exits 2
+    before process-check can reject the window. Bind that value with `=`.
+    """
+    if len(argv) < 3 or argv[0] != "process-check":
+        return argv
+    bound = []
+    index = 0
+    while index < len(argv):
+        item = argv[index]
+        nxt = argv[index + 1] if index + 1 < len(argv) else ""
+        if item == "--since" and nxt.startswith("-") and not nxt.startswith("--"):
+            bound.append(f"--since={nxt}")
+            index += 2
+            continue
+        bound.append(item)
+        index += 1
+    return bound
 
 
 def _split_job_command(rest):
