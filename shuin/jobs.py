@@ -51,6 +51,7 @@ import time
 from pathlib import Path
 
 from shuin.errors import LedgerError
+from shuin.posix import kill_group, require_posix as posix_require_posix
 
 try:
     import fcntl as _fcntl
@@ -90,12 +91,7 @@ class _StartFailed(Exception):
 
 
 def require_posix() -> None:
-    if os.name == "nt" or not hasattr(os, "fork") or not hasattr(os, "setsid") or not hasattr(os, "killpg"):
-        raise LedgerError(
-            400,
-            "job_unsupported",
-            "shuin job needs a POSIX system. Windows is not supported.",
-        )
+    posix_require_posix("shuin job", "job_unsupported")
 
 
 def run_job(
@@ -559,26 +555,7 @@ def _wait_command(proc, pgid: int, timeout, grace: float):
 
 def _kill_group(pgid: int | None, grace: float) -> None:
     """SIGTERM the group, then SIGKILL after grace if anything remains. Never our own group."""
-    if not isinstance(pgid, int) or pgid <= 1:
-        return
-    try:
-        if pgid == os.getpgrp():
-            return
-    except OSError:
-        return
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        return
-    deadline = time.monotonic() + max(0.0, grace)
-    while time.monotonic() < deadline:
-        if not _group_alive(pgid):
-            return
-        time.sleep(0.05)
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        return
+    kill_group(pgid, grace, alive=_group_alive)
 
 
 def _signal_supervisor(record_path: Path, record: dict, grace: float) -> None:

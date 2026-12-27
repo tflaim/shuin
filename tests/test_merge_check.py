@@ -4,6 +4,7 @@
 and they merge without a conflict, so only running the merge shows the break.
 """
 
+import ast
 import json
 import os
 import shlex
@@ -309,3 +310,26 @@ def test_a_check_needs_a_usable_command(env, repo, command):
     with pytest.raises(LedgerError) as caught:
         env.ledger.check_overlap(env.actors["eng-lead"], branches=["a"], repo_path=repo, merge_commands=[command])
     assert caught.value.code == "bad_check"
+
+
+def test_windows_overlap_check_is_not_a_job_error(repo, monkeypatch):
+    from shuin.merge_check import MergeCheck
+
+    _heads(repo, BASE, a=RENAME, b=CALLER)
+    monkeypatch.setattr(os, "name", "nt")
+    with pytest.raises(LedgerError) as caught:
+        MergeCheck(repo, [CHECK], focus={"branch:a", "branch:b"})
+    assert caught.value.code == "check_unsupported"
+    assert "overlap --check" in caught.value.message
+    assert "job" not in caught.value.message.lower()
+
+
+def test_merge_check_does_not_import_jobs():
+    tree = ast.parse((ROOT / "shuin" / "merge_check.py").read_text(encoding="utf-8"))
+    imported = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "shuin.jobs":
+            imported.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.Import):
+            imported.extend(alias.name for alias in node.names if alias.name == "shuin.jobs" or alias.name.startswith("shuin.jobs."))
+    assert imported == []
