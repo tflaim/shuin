@@ -18,6 +18,7 @@ from pathlib import Path
 
 from shuin.db import bind_ledger_path, open_db, require
 from shuin.errors import GhProblem, LedgerError
+from shuin.merge_check import MergeCheck
 from shuin.overlap import (
     Subject,
     analyze,
@@ -1401,6 +1402,8 @@ class Ledger:
         migration_regex: str | None = None,
         diffs=None,
         allow_cwd: bool = True,
+        merge_commands=None,
+        merge_timeout: float | None = None,
     ) -> dict:
         """Shared files for one card, plus hunks and semantic checks.
 
@@ -1414,6 +1417,10 @@ class Ledger:
         ``allow_cwd=False`` and only use the ``overlap.checkout`` setting.
         A bad setting is a note and a file-level result, not an error.
         ``notes`` records a skipped other-repo diff and a diff cut at 5 MB.
+
+        ``merge_commands`` run on the base and the named subjects, alone and
+        then merged. They execute code from those heads, so HTTP and MCP do
+        not pass them. ``merge_check`` is in the result only when they are set.
         """
         require(actor, "lead", "worker", "verifier")
         branches = _unique(branches or [])
@@ -1454,8 +1461,16 @@ class Ledger:
             if truncated:
                 notes.append(_truncation_note(sha))
         focus = _overlap_focus(subjects, task_id, named_branches, named_shas)
-        report = analyze(subjects, registry=default_registry(migration_regex), focus=focus)
-        return {"task_id": task_id, **report, "notes": notes}
+        registry = default_registry(migration_regex)
+        if not merge_commands:
+            report = analyze(subjects, registry=registry, focus=focus)
+            return {"task_id": task_id, **report, "notes": notes}
+        if repo is None:
+            raise LedgerError(400, "not_a_repo", "Overlap needs a git checkout.")
+        merge = MergeCheck(repo, merge_commands, focus=focus, base=base, timeout=merge_timeout)
+        registry.register(merge)
+        report = analyze(subjects, registry=registry, focus=focus)
+        return {"task_id": task_id, **report, "notes": notes, "merge_check": merge.report}
 
     def _overlap_checkout(self, repo_path, *, allow_cwd: bool, notes: list[str]):
         if repo_path:

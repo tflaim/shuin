@@ -258,6 +258,18 @@ def main(argv=None) -> int:
     p.add_argument("--repo", help="Git checkout. Defaults to the current directory when it is one.")
     p.add_argument("--base", help="Base ref for the three-dot diff. Defaults to main or master.")
     p.add_argument("--migration-regex", help="Regex whose capture group is a migration id.")
+    p.add_argument(
+        "--check",
+        action="append",
+        default=[],
+        metavar="COMMAND",
+        help=(
+            "Run this command on the base and each named head, then on all of them merged. Repeatable, in order. "
+            "Each runs in a fresh clone without ignored files, so install dependencies first if the repo needs them. "
+            "This executes code from those branches. No shell. Exits 0 only when merge_check.status is passed."
+        ),
+    )
+    p.add_argument("--check-timeout", type=float, help="Seconds before one --check command is killed. Default: 600.")
 
     p = sub.add_parser("poll", help="Refresh linked PRs from GitHub.")
     p.add_argument("--loop", action="store_true")
@@ -560,7 +572,7 @@ def _dispatch(ledger, actor, args, options):
     if args.cmd == "overlap":
         if not args.task_id and not args.branch and not args.sha:
             raise LedgerError(400, "overlap_target_required", "Overlap needs a task, branch, or sha.")
-        return ledger.check_overlap(
+        body = ledger.check_overlap(
             actor,
             args.task_id,
             branches=args.branch,
@@ -568,7 +580,10 @@ def _dispatch(ledger, actor, args, options):
             repo_path=args.repo,
             base=args.base,
             migration_regex=args.migration_regex,
-        ), 0
+            merge_commands=args.check,
+            merge_timeout=args.check_timeout,
+        )
+        return body, 0 if not args.check or body["merge_check"]["status"] == "passed" else 1
     if args.cmd == "followups":
         if args.follow_cmd == "ack":
             return ledger.ack_followup(actor, args.id), 0

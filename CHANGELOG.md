@@ -2,6 +2,12 @@
 
 All notable changes to this project are recorded in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- `shuin overlap --check COMMAND` merges the base and the named branches, commits, or card in a throwaway clone and runs the command there. It reports a collision when every head passes alone and the merge fails. The result is not stored as evidence.
+
 ## 0.1.0 - 2026-10-30
 
 Initial release as Shuin, formerly Hanko.
