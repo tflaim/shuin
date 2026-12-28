@@ -80,16 +80,16 @@ def test_four_steps_leave_four_rows_and_pass(db, clock, capsys):
 
 def test_second_job_names_its_missing_step(db, capsys):
     record(db)
-    record(db, SECOND_JOB, ("verify", "shuin-record", "scorecard"))
+    record(db, SECOND_JOB, ("verify", "shuin-record"))
     assert run(db, "process-check", "--since", "7d", "--json") == 1
     assert json.loads(capsys.readouterr().out) == {
         "since": "7d", "jobs": [JOB, SECOND_JOB],
-        "missing": [{"job": SECOND_JOB, "step": "waybook-warm-start"}],
+        "missing": [{"job": SECOND_JOB, "step": "scorecard"}],
         "absent": [], "no_jobs": False,
     }
     assert run(db, "process-check", "--since", "7d") == 1
     assert capsys.readouterr() == (
-        f"missing: {SECOND_JOB} waybook-warm-start\nprocess-check: 2 jobs, 1 missing, 0 absent\n", "",
+        f"missing: {SECOND_JOB} scorecard\nprocess-check: 2 jobs, 1 missing, 0 absent\n", "",
     )
 
 
@@ -101,28 +101,26 @@ def test_silent_drop_is_absent_and_findings_are_sorted(db, capsys):
         "since": "7d", "jobs": [JOB, SECOND_JOB],
         "missing": [
             {"job": JOB, "step": "shuin-record"},
-            {"job": JOB, "step": "waybook-warm-start"},
             {"job": JOB, "step": "scorecard"},
             {"job": SECOND_JOB, "step": "shuin-record"},
-            {"job": SECOND_JOB, "step": "waybook-warm-start"},
             {"job": SECOND_JOB, "step": "scorecard"},
         ],
-        "absent": ["shuin-record", "waybook-warm-start", "scorecard"], "no_jobs": False,
+        "absent": ["shuin-record", "scorecard"], "no_jobs": False,
     }
     assert run(db, "process-check", "--since", "7d") == 1
     assert capsys.readouterr() == (
-        f"missing: {JOB} shuin-record\nmissing: {JOB} waybook-warm-start\nmissing: {JOB} scorecard\n"
-        f"missing: {SECOND_JOB} shuin-record\nmissing: {SECOND_JOB} waybook-warm-start\nmissing: {SECOND_JOB} scorecard\n"
-        "absent: shuin-record\nabsent: waybook-warm-start\nabsent: scorecard\n"
-        "process-check: 2 jobs, 6 missing, 3 absent\n", "",
+        f"missing: {JOB} shuin-record\nmissing: {JOB} scorecard\n"
+        f"missing: {SECOND_JOB} shuin-record\nmissing: {SECOND_JOB} scorecard\n"
+        "absent: shuin-record\nabsent: scorecard\n"
+        "process-check: 2 jobs, 4 missing, 2 absent\n", "",
     )
 
 
 def test_warm_start_absent_across_jobs(db, capsys):
     for job in (JOB, SECOND_JOB):
         record(db, job, ("verify", "shuin-record", "scorecard"))
-    assert run(db, "process-check", "--since", "7d", "--json") == 1
-    assert json.loads(capsys.readouterr().out)["absent"] == ["waybook-warm-start"]
+    assert run(db, "process-check", "--since", "7d", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["absent"] == []
 
 
 @pytest.mark.parametrize("old_rows", [False, True])
@@ -133,12 +131,12 @@ def test_empty_window_reports_no_jobs(db, clock, capsys, old_rows):
     assert run(db, "process-check", "--since", "7d", "--json") == 1
     assert json.loads(capsys.readouterr().out) == {
         "since": "7d", "jobs": [], "missing": [],
-        "absent": ["shuin-record", "verify", "waybook-warm-start", "scorecard"], "no_jobs": True,
+        "absent": ["shuin-record", "verify", "scorecard"], "no_jobs": True,
     }
     assert run(db, "process-check", "--since", "7d") == 1
     assert capsys.readouterr() == (
-        "absent: shuin-record\nabsent: verify\nabsent: waybook-warm-start\nabsent: scorecard\n"
-        "no jobs in the last 7d\nprocess-check: 0 jobs, 0 missing, 4 absent\n", "",
+        "absent: shuin-record\nabsent: verify\nabsent: scorecard\n"
+        "no jobs in the last 7d\nprocess-check: 0 jobs, 0 missing, 3 absent\n", "",
     )
 
 
@@ -203,7 +201,7 @@ def test_recent_job_keeps_older_steps_but_absence_uses_the_window(db, clock, cap
     assert run(db, "process-check", "--since", "7d", "--json") == 1
     assert json.loads(capsys.readouterr().out) == {
         "since": "7d", "jobs": [JOB], "missing": [],
-        "absent": ["shuin-record", "waybook-warm-start", "scorecard"], "no_jobs": False,
+        "absent": ["shuin-record", "scorecard"], "no_jobs": False,
     }
 
 
@@ -225,3 +223,37 @@ def test_ten_thousand_rows_finish_in_under_two_seconds(db, clock, capsys, monkey
         "absent": [], "no_jobs": False,
     }
     assert elapsed < 2
+
+
+def test_required_steps_without_warm_start_pass(db, capsys):
+    record(db, steps=("verify", "scorecard", "shuin-record"))
+    assert run(db, "process-check", "--since", "7d") == 0
+    assert capsys.readouterr() == ("process-check: 1 jobs, 0 missing, 0 absent\n", "")
+
+
+def test_warm_start_not_run_is_accepted(db, clock, capsys):
+    record(db, steps=("verify", "scorecard", "shuin-record"))
+    assert run(db, "process-ran", "--job", JOB, "--step", "waybook-warm-start", "--status", "not-run") == 0
+    assert rows(db)[-1] == (JOB, "waybook-warm-start", "not-run", clock["t"])
+    assert run(db, "process-check", "--since", "7d") == 0
+    assert capsys.readouterr() == ("process-check: 1 jobs, 0 missing, 0 absent\n", "")
+
+
+def test_missing_scorecard_without_warm_start_is_reported(db, capsys):
+    record(db, steps=("verify", "shuin-record"))
+    assert run(db, "process-check", "--since", "7d") == 1
+    assert capsys.readouterr() == (
+        f"missing: {JOB} scorecard\nabsent: scorecard\nprocess-check: 1 jobs, 1 missing, 1 absent\n", "",
+    )
+
+
+def test_historical_warm_start_rows_open_and_pass(db, capsys):
+    record(db)
+    record(db, SECOND_JOB, ("verify", "scorecard", "shuin-record"))
+    ledger = open_ledger(db)
+    ledger.close()
+    assert [row[0:3] for row in rows(db) if row[1] == "waybook-warm-start"] == [
+        (JOB, "waybook-warm-start", "ok"),
+    ]
+    assert run(db, "process-check", "--since", "7d") == 0
+    assert capsys.readouterr() == ("process-check: 2 jobs, 0 missing, 0 absent\n", "")

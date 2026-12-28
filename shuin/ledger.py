@@ -82,6 +82,7 @@ _CI = {"passing", "failing", "pending", "none"}
 UPDATE_KINDS = ("progress", "question", "handoff", "note", "done", "tried-failed")
 TRUST_KINDS = ("merged_clean", "merged_edited", "reverted", "reworked")
 PROCESS_STEPS = ("shuin-record", "verify", "waybook-warm-start", "scorecard")
+REQUIRED_PROCESS_STEPS = tuple(s for s in PROCESS_STEPS if s != "waybook-warm-start")
 PROCESS_STATUSES = ("ok", "missing", "error", "not-run", "passed", "failed", "timeout", "none")
 
 
@@ -268,13 +269,13 @@ class Ledger:
         jobs = sorted(ran)
         missing = [
             {"job": job, "step": step}
-            for job in jobs for step in PROCESS_STEPS if step not in ran[job]
+            for job in jobs for step in REQUIRED_PROCESS_STEPS if step not in ran[job]
         ]
         return {
             "since": since_seconds,
             "jobs": jobs,
             "missing": missing,
-            "absent": [step for step in PROCESS_STEPS if step not in present],
+            "absent": [step for step in REQUIRED_PROCESS_STEPS if step not in present],
             "no_jobs": not jobs,
         }
 
