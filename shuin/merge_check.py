@@ -35,8 +35,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from shuin.errors import LedgerError
-from shuin.jobs import _kill_group, require_posix
 from shuin.overlap import Check, Subject, checkout_remote, default_base
+from shuin.posix import kill_group, require_posix
 
 DEFAULT_TIMEOUT = 600
 _OUTPUT_CAP = 64 * 1024 * 1024
@@ -66,7 +66,7 @@ class MergeCheck(Check):
     name = "merge_check"
 
     def __init__(self, repo: Path, commands: list[str], *, focus: set[str], base=None, timeout=None):
-        require_posix()
+        require_posix("shuin overlap --check", "check_unsupported")
         self._repo = Path(repo)
         self._live = _worktrees(self._repo)
         self._commands = [(text, _argv(text, self._live)) for text in commands]
@@ -239,7 +239,7 @@ class MergeCheck(Check):
             grace = 0.0
         finally:
             # A server left by one clone must not answer for the next one.
-            _kill_group(proc.pid, grace)
+            kill_group(proc.pid, grace)
             proc.wait()
         if code < 0 and -code not in _CRASHES:
             raise _NotChecked(f"{what} was killed by signal {-code}.")
