@@ -120,7 +120,7 @@ class MergeCheck(Check):
             _remove(scratch)
 
     def _judge(self, scratch: Path, heads) -> None:
-        source = Path(self._git(self._repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+        source = Path(self._git_stdout(self._repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
         config = self._content_config()
         checked = set()
         broken = []
@@ -185,9 +185,9 @@ class MergeCheck(Check):
     def _clone(self, scratch: Path, source: Path, sha: str | None, config: list[str]) -> Path:
         # Every clone has the same directory name, so a path filter treats them alike.
         target = Path(tempfile.mkdtemp(dir=scratch)) / "repo"
-        self._git(scratch, "clone", "--quiet", "--shared", "--no-checkout", "--template=", *config, str(source), str(target))
+        self._git_stdout(scratch, "clone", "--quiet", "--shared", "--no-checkout", "--template=", *config, str(source), str(target))
         if sha:
-            self._git(target, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach", sha)
+            self._git_stdout(target, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach", sha)
         return target
 
     def _merge(self, clone: Path, ours: str, theirs: str, label: str) -> str:
@@ -198,7 +198,7 @@ class MergeCheck(Check):
             raise _NotChecked(f"Merging {label} has a text conflict.")
         if code != 0:
             raise _NotChecked(f"Merging {label} failed: {_tail(err)}")
-        return self._git(clone, "commit-tree", tree, "-p", ours, "-p", theirs, "-m", f"Merge {label}").strip()
+        return self._git_stdout(clone, "commit-tree", tree, "-p", ours, "-p", theirs, "-m", f"Merge {label}").strip()
 
     def _run_checks(self, clone: Path, label: str) -> list[dict]:
         failures = []
@@ -245,7 +245,7 @@ class MergeCheck(Check):
             raise _NotChecked(f"{what} was killed by signal {-code}.")
         return code
 
-    def _git(self, cwd: Path, *args: str) -> str:
+    def _git_stdout(self, cwd: Path, *args: str) -> str:
         code, out, err = self._try_git(cwd, *args)
         if code != 0:
             raise _NotChecked(f"git {args[0]} failed: {_tail(err)}")
@@ -253,12 +253,12 @@ class MergeCheck(Check):
 
     def _try_git(self, cwd: Path, *args: str) -> tuple[int, str, str]:
         try:
-            return _git(cwd, args, self._timeout)
+            return _run_git(cwd, args, self._timeout)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise _NotChecked(f"git {args[0]} did not finish.") from exc
 
 
-def _git(cwd: Path, args, timeout: float) -> tuple[int, str, str]:
+def _run_git(cwd: Path, args, timeout: float) -> tuple[int, str, str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update(
         GIT_TERMINAL_PROMPT="0",
@@ -274,7 +274,7 @@ def _git(cwd: Path, args, timeout: float) -> tuple[int, str, str]:
 
 def _worktrees(repo: Path) -> list[Path]:
     try:
-        code, out, _err = _git(repo, ["worktree", "list", "--porcelain", "-z"], 30)
+        code, out, _err = _run_git(repo, ["worktree", "list", "--porcelain", "-z"], 30)
     except (OSError, subprocess.TimeoutExpired):
         code, out = 1, ""
     found = [Path(line[len("worktree ") :]).resolve() for line in out.split("\0") if line.startswith("worktree ")]
@@ -307,7 +307,7 @@ def _argv(text: str, live: list[Path]) -> list[str]:
         # An ignored path, such as a virtualenv, is fine. A tracked one is the live code.
         # The spelling is kept: resolving a virtualenv's python would leave the virtualenv.
         relative = os.path.relpath(os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)), root)
-        code, out, _err = _git(root, ["ls-files", "--", relative], 30)
+        code, out, _err = _run_git(root, ["ls-files", "--", relative], 30)
         if code != 0 or out.strip():
             raise LedgerError(400, "bad_check", f"{path} is in a live worktree. Use a path relative to the repo.")
     return argv
