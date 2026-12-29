@@ -41,8 +41,8 @@ from shuin.overlap import Check, Subject, checkout_remote, default_base
 DEFAULT_TIMEOUT = 600
 _OUTPUT_CAP = 64 * 1024 * 1024
 _TAIL = 2000
-# A tool that finds one of these above the clone would read the wrong project.
-_MARKERS = (
+_CLONE_DIRNAME = "repo"
+_PARENT_PROJECT_MARKERS = (
     ".git",
     "package.json",
     "tsconfig.json",
@@ -52,10 +52,8 @@ _MARKERS = (
     "setup.cfg",
     "tox.ini",
 )
-# Settings in the repo's own config that change how files are written or merged.
-_CONTENT_CONFIG = r"^(filter\..*|merge\..*\.driver|core\.(autocrlf|eol))$"
-# A crash is a result. Any other signal came from outside the check.
-_CRASHES = {signal.SIGABRT, signal.SIGBUS, signal.SIGFPE, signal.SIGILL, signal.SIGSEGV, signal.SIGTRAP}
+_CHECKOUT_MERGE_CONFIG = r"^(filter\..*|merge\..*\.driver|core\.(autocrlf|eol))$"
+_CHECK_CRASH_SIGNALS = {signal.SIGABRT, signal.SIGBUS, signal.SIGFPE, signal.SIGILL, signal.SIGSEGV, signal.SIGTRAP}
 
 
 class _NotChecked(Exception):
@@ -108,7 +106,7 @@ class MergeCheck(Check):
         self.report["heads"] = [{**party, "sha": sha} for _label, party, sha in heads]
         temp = Path(tempfile.gettempdir()).resolve()
         for parent in (temp, *temp.parents):
-            for marker in _MARKERS:
+            for marker in _PARENT_PROJECT_MARKERS:
                 if (parent / marker).exists():
                     raise _NotChecked(
                         f"The temp directory is inside a project: {parent / marker} exists. Set TMPDIR to another directory."
@@ -143,7 +141,6 @@ class MergeCheck(Check):
         self.report["status"] = "collision" if failures else "passed"
 
     def _heads(self, subjects: list[Subject]) -> list[tuple[str, dict, str]]:
-        """The base, then each named subject, each pinned to a commit in this checkout."""
         remote = checkout_remote(self._repo)
         heads = [(self._base, {"base": self._base}, self._commit(self._base, self._base))]
         for subject in subjects:
@@ -152,10 +149,10 @@ class MergeCheck(Check):
                 party = {"task_id": subject.task_id, "repo": subject.repo, "pr": subject.pr}
                 if subject.repo != remote:
                     raise _NotChecked(f"{label} does not belong to this checkout's origin.")
-                # Only the recorded head. The local branch of that name may be older.
-                ref = subject.sha
-                if not ref:
+                recorded_head = subject.sha
+                if not recorded_head:
                     raise _NotChecked(f"{label} has no recorded head. Run shuin poll.")
+                ref = recorded_head
             elif subject.kind == "branch":
                 label = ref = subject.branch
                 party = {"branch": subject.branch}
@@ -174,7 +171,7 @@ class MergeCheck(Check):
         return out.strip()
 
     def _content_config(self) -> list[str]:
-        code, out, _err = self._try_git(self._repo, "config", "--local", "-z", "--get-regexp", _CONTENT_CONFIG)
+        code, out, _err = self._try_git(self._repo, "config", "--local", "-z", "--get-regexp", _CHECKOUT_MERGE_CONFIG)
         if code != 0:
             return []
         args = []
@@ -183,15 +180,13 @@ class MergeCheck(Check):
         return args
 
     def _clone(self, scratch: Path, source: Path, sha: str | None, config: list[str]) -> Path:
-        # Every clone has the same directory name, so a path filter treats them alike.
-        target = Path(tempfile.mkdtemp(dir=scratch)) / "repo"
+        target = Path(tempfile.mkdtemp(dir=scratch)) / _CLONE_DIRNAME
         self._git(scratch, "clone", "--quiet", "--shared", "--no-checkout", "--template=", *config, str(source), str(target))
         if sha:
             self._git(target, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach", sha)
         return target
 
     def _merge(self, clone: Path, ours: str, theirs: str, label: str) -> str:
-        """Merge without a working tree. Attributes come from the commit being merged into."""
         code, out, err = self._try_git(clone, f"--attr-source={ours}", "merge-tree", "--write-tree", ours, theirs)
         tree = out.split("\n", 1)[0].strip()
         if code == 1 and re.fullmatch(r"[0-9a-f]{40,64}", tree):
@@ -238,10 +233,9 @@ class MergeCheck(Check):
                         raise _NotChecked(f"{what} wrote more than {_OUTPUT_CAP // 1024 // 1024} MB.") from None
             grace = 0.0
         finally:
-            # A server left by one clone must not answer for the next one.
             _kill_group(proc.pid, grace)
             proc.wait()
-        if code < 0 and -code not in _CRASHES:
+        if code < 0 and -code not in _CHECK_CRASH_SIGNALS:
             raise _NotChecked(f"{what} was killed by signal {-code}.")
         return code
 
@@ -287,7 +281,6 @@ def _owner(path: str, live: list[Path]) -> Path | None:
     if not os.path.isabs(path):
         return None
     real = Path(path).resolve()
-    # The deepest match, because a worktree can sit inside another one.
     owners = [root for root in live if real == root or root in real.parents]
     return max(owners, key=lambda root: len(root.parts), default=None)
 
@@ -304,17 +297,18 @@ def _argv(text: str, live: list[Path]) -> list[str]:
         root = _owner(path, live)
         if root is None:
             continue
-        # An ignored path, such as a virtualenv, is fine. A tracked one is the live code.
-        # The spelling is kept: resolving a virtualenv's python would leave the virtualenv.
-        relative = os.path.relpath(os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)), root)
+        relative = _live_worktree_relative(path, root)
         code, out, _err = _git(root, ["ls-files", "--", relative], 30)
         if code != 0 or out.strip():
             raise LedgerError(400, "bad_check", f"{path} is in a live worktree. Use a path relative to the repo.")
     return argv
 
 
+def _live_worktree_relative(path: str, root: Path) -> str:
+    return os.path.relpath(os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)), root)
+
+
 def _check_env(clone: Path, live: list[Path]) -> dict[str, str]:
-    """The caller's environment without what would point a check at other code or at the ledger."""
     source = os.environ
     under_npm = bool(source.get("npm_command") or source.get("npm_lifecycle_event"))
     env = {}
@@ -341,7 +335,6 @@ def _tail(text: str) -> str:
 
 
 def _remove(path: Path) -> None:
-    """Delete a tree, including one where a check left read-only directories."""
     shutil.rmtree(path, ignore_errors=True)
     if not path.exists():
         return
@@ -357,7 +350,6 @@ def _remove(path: Path) -> None:
 
 @contextmanager
 def _exit_on_signal():
-    """Turn SIGTERM and SIGHUP into an exception, so the clones and the check are cleaned up."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return

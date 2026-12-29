@@ -94,7 +94,6 @@ def test_a_break_that_only_the_merge_has_is_a_collision(env, repo, capsys):
     assert "has no attribute 'old'" in result["failures"][0]["output"]
     assert [item["check"] for item in body["findings"]] == ["merge_check"]
     assert "_keys" not in body["findings"][0]
-    # A result about several heads must never stand in for one PR's own run.
     assert env.ledger.conn.execute("SELECT COUNT(*) FROM evidence").fetchone()[0] == evidence
     assert sorted(item.name for item in (repo / ".git").iterdir()) == before
     assert _git(repo, "status", "--porcelain") == ""
@@ -309,3 +308,13 @@ def test_a_check_needs_a_usable_command(env, repo, command):
     with pytest.raises(LedgerError) as caught:
         env.ledger.check_overlap(env.actors["eng-lead"], branches=["a"], repo_path=repo, merge_commands=[command])
     assert caught.value.code == "bad_check"
+
+
+def test_merge_check_has_no_line_comments():
+    path = ROOT / "shuin" / "merge_check.py"
+    comments = [
+        f"{number}:{line}"
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if line.lstrip().startswith("#")
+    ]
+    assert comments == []
